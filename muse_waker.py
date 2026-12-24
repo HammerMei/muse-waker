@@ -90,9 +90,10 @@ def wait_for_page(port: int, timeout: float) -> dict | None:
 class Page:
     """One tab, driven over the Chrome DevTools Protocol."""
 
-    def __init__(self, ws) -> None:
+    def __init__(self, ws, on_event=None) -> None:
         self.ws = ws
         self.next_id = 0
+        self.on_event = on_event
 
     async def call(self, method: str, **params) -> dict:
         self.next_id += 1
@@ -101,6 +102,19 @@ class Page:
             reply = json.loads(await self.ws.recv())
             if reply.get("id") == self.next_id:
                 return reply.get("result", {})
+            if self.on_event and "method" in reply:
+                self.on_event(reply)
+
+    async def idle(self, seconds: float) -> None:
+        """Keep the page open, passing on whatever events arrive meanwhile."""
+        deadline = time.monotonic() + seconds
+        while (left := deadline - time.monotonic()) > 0:
+            try:
+                message = json.loads(await asyncio.wait_for(self.ws.recv(), left))
+            except TimeoutError:
+                return
+            if self.on_event and "method" in message:
+                self.on_event(message)
 
     async def evaluate(self, expression: str) -> str:
         result = await self.call("Runtime.evaluate", expression=expression, returnByValue=True)
@@ -117,12 +131,29 @@ class Page:
         return False
 
 
-async def wake(ws_url: str, url: str, dwell: float, load_timeout: float) -> int:
+def print_request(event: dict) -> None:
+    """One line per request the page makes. The query string is left out: it can carry tokens."""
+    params = event.get("params", {})
+    if event["method"] == "Network.requestWillBeSent":
+        method, url = params["request"]["method"], params["request"]["url"]
+    elif event["method"] == "Network.webSocketCreated":
+        method, url = "WEBSOCKET", params["url"]
+    else:
+        return
+    if url.startswith(("data:", "blob:")):
+        return
+    stamp("request", f"{method} {url.split('?', 1)[0].split('#', 1)[0]}")
+
+
+async def wake(ws_url: str, url: str, dwell: float, load_timeout: float, trace: bool) -> int:
     import websockets
 
     async with websockets.connect(ws_url, max_size=None) as ws:
-        page = Page(ws)
+        page = Page(ws, on_event=print_request if trace else None)
         await page.call("Page.bringToFront")
+        if trace:
+            await page.call("Network.enable")
+        await page.call("Page.navigate", url=url)
 
         if not await page.wait_loaded(load_timeout):
             print(
@@ -138,7 +169,7 @@ async def wake(ws_url: str, url: str, dwell: float, load_timeout: float) -> int:
                 file=sys.stderr,
             )
             return 2
-        await asyncio.sleep(dwell)
+        await page.idle(dwell)
     return 0
 
 
@@ -154,6 +185,11 @@ def main() -> int:
         "--headless",
         action="store_true",
         help="load the page without showing a window",
+    )
+    parser.add_argument(
+        "--trace",
+        action="store_true",
+        help="print every request the page makes: time, method and URL without its query",
     )
     parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE)
     parser.add_argument("--port", type=int, default=9333, help="local DevTools port")
@@ -176,7 +212,10 @@ def main() -> int:
         )
         return 1
 
-    chrome = launch(args.profile, args.port, args.url, headless=args.headless)
+    # A wake run starts on a blank tab and navigates from there, so that the
+    # trace sees the first request.
+    first_page = args.url if args.login else "about:blank"
+    chrome = launch(args.profile, args.port, first_page, headless=args.headless)
     stamp("launched", f"profile={args.profile}{' headless' if args.headless else ''}")
 
     if args.login:
@@ -191,7 +230,13 @@ def main() -> int:
             print("[ERROR] Chrome did not open a tab within 30s", file=sys.stderr)
             return 3
         code = asyncio.run(
-            wake(target["webSocketDebuggerUrl"], args.url, args.dwell, args.load_timeout)
+            wake(
+                target["webSocketDebuggerUrl"],
+                args.url,
+                args.dwell,
+                args.load_timeout,
+                args.trace,
+            )
         )
     finally:
         chrome.terminate()

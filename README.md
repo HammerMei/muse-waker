@@ -29,6 +29,15 @@ It needs `uv` and Google Chrome. Run it on the machine that holds the Muse login
 Whether a headless load wakes the VM is a separate question from whether a visible
 one does. Record which mode each attempt used.
 
+To see what the page does, add `--trace`. It prints one `request` line for every
+request the page makes: the time, the method and the URL without its query string.
+With a visible window and a long `--dwell`, switch away and back to see what a
+focus change adds:
+
+```bash
+./muse_waker.py --trace --dwell 90 '<conversation URL>'
+```
+
 Output is one line per step: `launched`, `loaded`, `exit`. Exit codes:
 
 | Code | Meaning |

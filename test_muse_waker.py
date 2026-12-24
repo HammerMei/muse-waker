@@ -30,3 +30,26 @@ def test_the_asked_for_page_is_recognised(landed):
 )
 def test_a_redirect_elsewhere_is_not_the_page(landed):
     assert not same_page(PAGE, landed)
+
+
+def test_a_traced_request_is_printed_without_its_query(capsys):
+    from muse_waker import print_request
+
+    print_request(
+        {
+            "method": "Network.requestWillBeSent",
+            "params": {
+                "request": {"method": "POST", "url": "https://example.test/api/x?token=s3cret"}
+            },
+        }
+    )
+    print_request(
+        {"method": "Network.webSocketCreated", "params": {"url": "wss://example.test/ws?k=v"}}
+    )
+    print_request({"method": "Network.loadingFinished", "params": {}})
+
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split(" ", 1)[1] for line in lines] == [
+        "request POST https://example.test/api/x",
+        "request WEBSOCKET wss://example.test/ws",
+    ]
