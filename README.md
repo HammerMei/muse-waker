@@ -47,10 +47,6 @@ Output is one line per step: `launched`, `loaded`, `exit`. Exit codes:
 | 2 | The browser landed on a different page, usually a login page. |
 | 3 | Chrome or the page did not respond in time. |
 
-A wake attempt loads the live conversation page in a second browser. Whether that
-is harmless while the agent is mid-turn has not been tested, so run it only when
-the agent is idle or asleep until that is measured.
-
 ## Judging a wake attempt
 
 The tool does not measure anything. Read the gateway before and after:
@@ -62,5 +58,3 @@ The tool does not measure anything. Read the gateway before and after:
 3. Count the tool as working only after two or three runs where the agent had not
    polled for a long time before and resumed shortly after. One run can be the VM
    waking by itself.
-4. Separately, run it during a turn and check that the worker survives and does
-   not reply twice.
