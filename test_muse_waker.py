@@ -78,12 +78,13 @@ def test_a_browser_on_the_path_is_found_when_no_app_is_installed(tmp_path, monke
     assert muse_waker.find_browser() is None
 
 
-def test_two_runs_get_ports_that_are_free():
-    import socket
+def test_a_file_that_is_not_a_cookie_export_is_none(tmp_path):
+    from muse_waker import read_cookies
 
-    from muse_waker import free_port
-
-    port = free_port()
-    with socket.socket() as taken:
-        taken.bind(("127.0.0.1", port))
-        assert free_port() != port
+    file = tmp_path / "cookies.json"
+    assert read_cookies(file) is None
+    for text in ("not json", '{"name": "sid"}', '["sid"]'):
+        file.write_text(text)
+        assert read_cookies(file) is None
+    file.write_text('[{"name": "sid", "value": "x"}]')
+    assert read_cookies(file) == [{"name": "sid", "value": "x"}]

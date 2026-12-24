@@ -16,3 +16,5 @@ jobs:
       - run: uvx ruff check . && uvx ruff format --check .
       # The hosted images carry Chrome, so the real-browser tests run here and are not skipped.
       - run: uv run --python 3.12 --with pytest --with websockets pytest -v -rs
+        env:
+          REQUIRE_BROWSER: "1"

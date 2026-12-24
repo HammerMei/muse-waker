@@ -7,8 +7,9 @@
 
 It opens Chrome or Chromium on a dedicated profile directory, loads the URL, keeps the
 page open for a while, prints a timestamp for each step and quits Chrome. It types
-nothing, sends no Muse message and handles no credentials: the login is done by
-hand, once, with `--login`, and the cookie stays in the profile directory.
+nothing and sends no Muse message. The login is done by hand, once, with `--login`,
+and the cookie stays in the profile directory. `--export-cookies` writes that login
+to a file, to move it to a machine with no display.
 
 It runs on macOS and Linux. It imports nothing from AgentCoop and does not talk to
 the gateway.
@@ -19,10 +20,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import shutil
-import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -36,6 +38,8 @@ MAC_BROWSERS = (
 )
 PATH_BROWSERS = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
 DEFAULT_PROFILE = Path.home() / ".muse-waker" / "chrome-profile"
+PORT_FILE = "DevToolsActivePort"  # the browser writes the port it chose here, in its profile
+USAGE = 64  # a command line this cannot run; 2 means a login that has expired
 
 
 def stamp(step: str, detail: str = "") -> None:
@@ -70,13 +74,6 @@ def find_browser(named: str | None = None) -> str | None:
     return None
 
 
-def free_port() -> int:
-    """A local port nothing listens on now, so two runs at once do not share one."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
 def targets(port: int) -> list[dict] | None:
     """Chrome's open tabs, or None when nothing answers on the debugging port."""
     try:
@@ -86,24 +83,97 @@ def targets(port: int) -> list[dict] | None:
         return None
 
 
-def launch(
-    browser: str, profile: Path, port: int, url: str, headless: bool = False
-) -> subprocess.Popen:
+def browser_call(port: int, method: str, **params) -> dict:
+    """One DevTools call to the browser itself, not to a tab."""
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=5) as r:
+        ws_url = json.load(r)["webSocketDebuggerUrl"]
+
+    async def call() -> dict:
+        import websockets
+
+        async with websockets.connect(ws_url, max_size=None) as ws:
+            await ws.send(json.dumps({"id": 1, "method": method, "params": params}))
+            while True:
+                reply = json.loads(await ws.recv())
+                if reply.get("id") == 1:
+                    if "error" in reply:
+                        raise RuntimeError(f"{method}: {reply['error'].get('message')}")
+                    return reply.get("result", {})
+
+    return asyncio.run(call())
+
+
+def export_cookies(port: int, file: Path) -> int:
+    """Write the profile's cookies, as the browser reports them, to a file only its owner reads."""
+    cookies = browser_call(port, "Storage.getCookies")["cookies"]
+    if cookies:
+        handle = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(handle, "w") as out:
+            os.fchmod(handle, 0o600)  # a file that was already there keeps its old mode otherwise
+            out.write(json.dumps(cookies, indent=1) + "\n")
+    return len(cookies)
+
+
+def read_cookies(file: Path) -> list[dict] | None:
+    """The cookies in a file `--export-cookies` wrote, or None when it is not one."""
+    try:
+        cookies = json.loads(file.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(cookies, list) or not all(isinstance(c, dict) for c in cookies):
+        return None
+    return cookies
+
+
+def import_cookies(port: int, cookies: list[dict]) -> int:
+    """Hand the browser the cookies another profile exported."""
+    browser_call(port, "Storage.setCookies", cookies=cookies)
+    return len(cookies)
+
+
+def quit_browser(chrome: subprocess.Popen, port: int) -> None:
+    """Ask the browser to close, which writes its cookies to disk, and make sure it is gone."""
+    try:
+        browser_call(port, "Browser.close")
+        chrome.wait(timeout=10)
+    except Exception:  # noqa: BLE001 - whatever went wrong asking, the browser must not outlive this run
+        chrome.terminate()
+        try:
+            chrome.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            chrome.kill()
+
+
+def launch(browser: str, profile: Path, url: str, headless: bool, errors) -> subprocess.Popen:
+    """Start the browser on the profile. It picks its own DevTools port and writes it
+    into the profile, so a port always belongs to the profile it was read from."""
     profile.mkdir(parents=True, exist_ok=True)
+    (profile / PORT_FILE).unlink(missing_ok=True)
     return subprocess.Popen(
         [
             browser,
             *(["--headless=new"] if headless else []),
             f"--user-data-dir={profile}",
-            f"--remote-debugging-port={port}",
+            "--remote-debugging-port=0",
             "--no-first-run",
             "--no-default-browser-check",
             "--new-window",
             url,
         ],
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=errors,
     )
+
+
+def devtools_port(chrome: subprocess.Popen, profile: Path, timeout: float) -> int | None:
+    """The port this browser listens on, or None when it exited or never said."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and chrome.poll() is None:
+        try:
+            return int((profile / PORT_FILE).read_text().split()[0])
+        except (OSError, ValueError, IndexError):
+            time.sleep(0.2)
+    return None
 
 
 def wait_for_page(port: int, timeout: float) -> dict | None:
@@ -114,6 +184,20 @@ def wait_for_page(port: int, timeout: float) -> dict | None:
                 return target
         time.sleep(0.5)
     return None
+
+
+def say_not_started(chrome: subprocess.Popen, errors) -> None:
+    if chrome.poll() is None:
+        print("[ERROR] the browser did not open a tab within 30s", file=sys.stderr)
+        return
+    errors.seek(0)
+    said = errors.read().decode(errors="replace").strip().splitlines()
+    print(
+        f"[ERROR] the browser exited with code {chrome.returncode} before it was ready. "
+        "The profile may be open in another browser."
+        + ("".join(f"\n  {line[:300]}" for line in said[:5]) if said else ""),
+        file=sys.stderr,
+    )
 
 
 class Page:
@@ -191,6 +275,9 @@ async def wake(ws_url: str, url: str, dwell: float, load_timeout: float, trace: 
             return 3
         landed = await page.evaluate("location.href")
         stamp("loaded", f"url={landed} title={await page.evaluate('document.title')!r}")
+        if landed.startswith("chrome-error:"):
+            print(f"[ERROR] {url} could not be reached", file=sys.stderr)
+            return 3
         if not same_page(url, landed):
             print(
                 f"[ERROR] landed on {landed}, not {url}. The login has probably expired: "
@@ -202,9 +289,15 @@ async def wake(ws_url: str, url: str, dwell: float, load_timeout: float, trace: 
     return 0
 
 
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str):
+        self.print_usage(sys.stderr)
+        self.exit(USAGE, f"{self.prog}: error: {message}\n")
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("url", help="the Muse conversation page of the agent to wake")
+    parser = Parser(description=__doc__.splitlines()[0])
+    parser.add_argument("url", nargs="?", help="the Muse conversation page of the agent to wake")
     parser.add_argument(
         "--login",
         action="store_true",
@@ -228,11 +321,22 @@ def main() -> int:
         "one per Muse account",
     )
     parser.add_argument(
+        "--export-cookies",
+        type=Path,
+        metavar="FILE",
+        help="write the profile's login cookies to FILE and exit; the file is a credential",
+    )
+    parser.add_argument(
+        "--import-cookies",
+        type=Path,
+        metavar="FILE",
+        help="put the cookies from FILE into the profile, then load the page as usual",
+    )
+    parser.add_argument(
         "--chrome",
         metavar="PATH",
         help="the Chrome or Chromium to run (default: the first one found)",
     )
-    parser.add_argument("--port", type=int, help="local DevTools port (default: one that is free)")
     parser.add_argument(
         "--dwell",
         type=float,
@@ -243,6 +347,21 @@ def main() -> int:
     args = parser.parse_args()
     if args.login and args.headless:
         parser.error("--login needs a window to sign in with; drop --headless")
+    if args.url is None and not args.export_cookies:
+        parser.error("the conversation URL is required")
+    if args.export_cookies and (args.url or args.login or args.import_cookies):
+        parser.error("--export-cookies takes --profile and nothing else to do")
+    if args.import_cookies and args.login:
+        parser.error("--import-cookies replaces --login; use one")
+    if args.export_cookies and not args.profile.is_dir():
+        parser.error(f"{args.profile} is not a profile directory")
+    cookies = read_cookies(args.import_cookies) if args.import_cookies else None
+    if args.import_cookies and cookies is None:
+        print(
+            f"[ERROR] {args.import_cookies} is not a file that --export-cookies wrote.",
+            file=sys.stderr,
+        )
+        return 1
 
     browser = find_browser(args.chrome)
     if browser is None:
@@ -253,21 +372,18 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
-    if args.port is None:
-        args.port = free_port()
-    elif targets(args.port) is not None:
-        print(
-            f"[ERROR] something already answers on port {args.port}. A Chrome from an "
-            "earlier run may still be open: quit it, or pass another --port.",
-            file=sys.stderr,
-        )
-        return 1
 
     # A wake run starts on a blank tab and navigates from there, so that the
     # trace sees the first request.
     first_page = args.url if args.login else "about:blank"
-    chrome = launch(browser, args.profile, args.port, first_page, headless=args.headless)
-    stamp("launched", f"profile={args.profile}{' headless' if args.headless else ''}")
+    headless = args.headless or bool(args.export_cookies)
+    with tempfile.TemporaryFile() as errors:  # what the browser says, read if it fails to start
+        return run(args, browser, first_page, headless, cookies, errors)
+
+
+def run(args, browser: str, first_page: str, headless: bool, cookies, errors) -> int:
+    chrome = launch(browser, args.profile, first_page, headless, errors)
+    stamp("launched", f"profile={args.profile}{' headless' if headless else ''}")
 
     if args.login:
         print("Sign in, check that the conversation page shows, then quit this browser.")
@@ -275,11 +391,27 @@ def main() -> int:
         stamp("exit", "login window closed")
         return 0
 
+    port = devtools_port(chrome, args.profile, timeout=30)
+    target = wait_for_page(port, timeout=30) if port else None
+    if target is None:
+        say_not_started(chrome, errors)
+        if chrome.poll() is None:
+            chrome.kill()
+        return 1 if port is None else 3
     try:
-        target = wait_for_page(args.port, timeout=30)
-        if target is None:
-            print("[ERROR] Chrome did not open a tab within 30s", file=sys.stderr)
-            return 3
+        if args.export_cookies:
+            count = export_cookies(port, args.export_cookies)
+            if not count:
+                print(f"[ERROR] {args.profile} holds no cookies: nothing written", file=sys.stderr)
+                return 1
+            stamp("exported", f"{count} cookies to {args.export_cookies}")
+            return 0
+        if cookies is not None:
+            try:
+                stamp("imported", f"{import_cookies(port, cookies)} cookies")
+            except RuntimeError as exc:
+                print(f"[ERROR] the browser refused the cookies ({exc})", file=sys.stderr)
+                return 1
         code = asyncio.run(
             wake(
                 target["webSocketDebuggerUrl"],
@@ -290,11 +422,7 @@ def main() -> int:
             )
         )
     finally:
-        chrome.terminate()
-        try:
-            chrome.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            chrome.kill()
+        quit_browser(chrome, port)
     stamp("exit", f"code={code}")
     return code
 
