@@ -3,12 +3,12 @@
 # requires-python = ">=3.11"
 # dependencies = ["websockets>=13"]
 # ///
-"""POC: wake a sleeping Muse VM by loading its conversation page and reloading once.
+"""POC: wake a sleeping Muse VM by loading its conversation page once.
 
-It opens Google Chrome on a dedicated profile directory, loads the URL, reloads
-once, prints a timestamp for each step and quits Chrome. It types nothing, sends
-no Muse message and handles no credentials: the login is done by hand, once, with
-`--login`, and the cookie stays in the profile directory.
+It opens Google Chrome on a dedicated profile directory, loads the URL, keeps the
+page open for a while, prints a timestamp for each step and quits Chrome. It types
+nothing, sends no Muse message and handles no credentials: the login is done by
+hand, once, with `--login`, and the cookie stays in the profile directory.
 
 It imports nothing from AgentCoop and does not talk to the gateway.
 """
@@ -59,11 +59,12 @@ def targets(port: int) -> list[dict] | None:
         return None
 
 
-def launch(profile: Path, port: int, url: str) -> subprocess.Popen:
+def launch(profile: Path, port: int, url: str, headless: bool = False) -> subprocess.Popen:
     profile.mkdir(parents=True, exist_ok=True)
     return subprocess.Popen(
         [
             CHROME,
+            *(["--headless=new"] if headless else []),
             f"--user-data-dir={profile}",
             f"--remote-debugging-port={port}",
             "--no-first-run",
@@ -133,23 +134,9 @@ async def wake(ws_url: str, url: str, dwell: float, load_timeout: float) -> int:
         if not same_page(url, landed):
             print(
                 f"[ERROR] landed on {landed}, not {url}. The login has probably expired: "
-                "run with --login and sign in again. Nothing was reloaded.",
+                "run with --login and sign in again.",
                 file=sys.stderr,
             )
-            return 2
-        await asyncio.sleep(dwell)
-
-        await page.call("Page.reload")
-        # Give the navigation a moment to start, so the old document's
-        # readyState is not read as the new one's.
-        await asyncio.sleep(1)
-        if not await page.wait_loaded(load_timeout):
-            print(f"[ERROR] the reload did not finish in {load_timeout:.0f}s", file=sys.stderr)
-            return 3
-        landed = await page.evaluate("location.href")
-        stamp("reloaded", f"url={landed}")
-        if not same_page(url, landed):
-            print(f"[ERROR] after the reload the page is {landed}, not {url}", file=sys.stderr)
             return 2
         await asyncio.sleep(dwell)
     return 0
@@ -163,16 +150,23 @@ def main() -> int:
         action="store_true",
         help="open the page and wait: sign in by hand, then quit that Chrome window (Cmd-Q)",
     )
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="load the page without showing a window",
+    )
     parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE)
     parser.add_argument("--port", type=int, default=9333, help="local DevTools port")
     parser.add_argument(
         "--dwell",
         type=float,
         default=20,
-        help="seconds to keep the page open after the load and again after the reload",
+        help="seconds to keep the page open after it has loaded",
     )
     parser.add_argument("--load-timeout", type=float, default=60)
     args = parser.parse_args()
+    if args.login and args.headless:
+        parser.error("--login needs a window to sign in with; drop --headless")
 
     if targets(args.port) is not None:
         print(
@@ -182,8 +176,8 @@ def main() -> int:
         )
         return 1
 
-    chrome = launch(args.profile, args.port, args.url)
-    stamp("launched", f"profile={args.profile}")
+    chrome = launch(args.profile, args.port, args.url, headless=args.headless)
+    stamp("launched", f"profile={args.profile}{' headless' if args.headless else ''}")
 
     if args.login:
         print("Sign in, check that the conversation page shows, then quit this Chrome (Cmd-Q).")
