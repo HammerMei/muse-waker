@@ -1,6 +1,7 @@
-"""Run with: uv run --with pytest --with websockets pytest poc/muse-waker"""
+"""Run with: uv run --with pytest --with websockets pytest"""
 
 import pytest
+
 from muse_waker import same_page
 
 PAGE = "https://example.test/chat/abc123"
@@ -53,3 +54,36 @@ def test_a_traced_request_is_printed_without_its_query(capsys):
         "request POST https://example.test/api/x",
         "request WEBSOCKET wss://example.test/ws",
     ]
+
+
+def test_the_browser_named_is_the_one_run_and_a_missing_one_is_none(tmp_path):
+    import sys
+
+    from muse_waker import find_browser
+
+    assert find_browser(sys.executable) == sys.executable
+    assert find_browser(str(tmp_path / "no-such-browser")) is None
+
+
+def test_a_browser_on_the_path_is_found_when_no_app_is_installed(tmp_path, monkeypatch):
+    import muse_waker
+
+    program = tmp_path / "chromium"
+    program.write_text("#!/bin/sh\n")
+    program.chmod(0o755)
+    monkeypatch.setattr(muse_waker, "MAC_BROWSERS", ())
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert muse_waker.find_browser() == str(program)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert muse_waker.find_browser() is None
+
+
+def test_two_runs_get_ports_that_are_free():
+    import socket
+
+    from muse_waker import free_port
+
+    port = free_port()
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", port))
+        assert free_port() != port

@@ -3,14 +3,15 @@
 # requires-python = ">=3.11"
 # dependencies = ["websockets>=13"]
 # ///
-"""POC: wake a sleeping Muse VM by loading its conversation page once.
+"""Wake a sleeping Muse VM by loading its conversation page once.
 
-It opens Google Chrome on a dedicated profile directory, loads the URL, keeps the
+It opens Chrome or Chromium on a dedicated profile directory, loads the URL, keeps the
 page open for a while, prints a timestamp for each step and quits Chrome. It types
 nothing, sends no Muse message and handles no credentials: the login is done by
 hand, once, with `--login`, and the cookie stays in the profile directory.
 
-It imports nothing from AgentCoop and does not talk to the gateway.
+It runs on macOS and Linux. It imports nothing from AgentCoop and does not talk to
+the gateway.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -27,7 +30,11 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+MAC_BROWSERS = (
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+)
+PATH_BROWSERS = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
 DEFAULT_PROFILE = Path.home() / ".muse-waker" / "chrome-profile"
 
 
@@ -50,6 +57,26 @@ def same_page(wanted: str, landed: str) -> bool:
     )
 
 
+def find_browser(named: str | None = None) -> str | None:
+    """The browser to run: the one named, or the first installed one this knows of."""
+    if named is not None:
+        return shutil.which(named)
+    for path in MAC_BROWSERS:
+        if Path(path).is_file():
+            return path
+    for name in PATH_BROWSERS:
+        if found := shutil.which(name):
+            return found
+    return None
+
+
+def free_port() -> int:
+    """A local port nothing listens on now, so two runs at once do not share one."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
 def targets(port: int) -> list[dict] | None:
     """Chrome's open tabs, or None when nothing answers on the debugging port."""
     try:
@@ -59,11 +86,13 @@ def targets(port: int) -> list[dict] | None:
         return None
 
 
-def launch(profile: Path, port: int, url: str, headless: bool = False) -> subprocess.Popen:
+def launch(
+    browser: str, profile: Path, port: int, url: str, headless: bool = False
+) -> subprocess.Popen:
     profile.mkdir(parents=True, exist_ok=True)
     return subprocess.Popen(
         [
-            CHROME,
+            browser,
             *(["--headless=new"] if headless else []),
             f"--user-data-dir={profile}",
             f"--remote-debugging-port={port}",
@@ -179,7 +208,7 @@ def main() -> int:
     parser.add_argument(
         "--login",
         action="store_true",
-        help="open the page and wait: sign in by hand, then quit that Chrome window (Cmd-Q)",
+        help="open the page and wait: sign in by hand, then quit that browser",
     )
     parser.add_argument(
         "--headless",
@@ -191,8 +220,19 @@ def main() -> int:
         action="store_true",
         help="print every request the page makes: time, method and URL without its query",
     )
-    parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE)
-    parser.add_argument("--port", type=int, default=9333, help="local DevTools port")
+    parser.add_argument(
+        "--profile",
+        type=Path,
+        default=DEFAULT_PROFILE,
+        help=f"the browser profile directory that holds the login (default {DEFAULT_PROFILE}); "
+        "one per Muse account",
+    )
+    parser.add_argument(
+        "--chrome",
+        metavar="PATH",
+        help="the Chrome or Chromium to run (default: the first one found)",
+    )
+    parser.add_argument("--port", type=int, help="local DevTools port (default: one that is free)")
     parser.add_argument(
         "--dwell",
         type=float,
@@ -204,7 +244,18 @@ def main() -> int:
     if args.login and args.headless:
         parser.error("--login needs a window to sign in with; drop --headless")
 
-    if targets(args.port) is not None:
+    browser = find_browser(args.chrome)
+    if browser is None:
+        print(
+            f"[ERROR] {args.chrome} is not a program that can be run."
+            if args.chrome
+            else "[ERROR] found no Chrome or Chromium. Install one, or name it with --chrome.",
+            file=sys.stderr,
+        )
+        return 1
+    if args.port is None:
+        args.port = free_port()
+    elif targets(args.port) is not None:
         print(
             f"[ERROR] something already answers on port {args.port}. A Chrome from an "
             "earlier run may still be open: quit it, or pass another --port.",
@@ -215,11 +266,11 @@ def main() -> int:
     # A wake run starts on a blank tab and navigates from there, so that the
     # trace sees the first request.
     first_page = args.url if args.login else "about:blank"
-    chrome = launch(args.profile, args.port, first_page, headless=args.headless)
+    chrome = launch(browser, args.profile, args.port, first_page, headless=args.headless)
     stamp("launched", f"profile={args.profile}{' headless' if args.headless else ''}")
 
     if args.login:
-        print("Sign in, check that the conversation page shows, then quit this Chrome (Cmd-Q).")
+        print("Sign in, check that the conversation page shows, then quit this browser.")
         chrome.wait()
         stamp("exit", "login window closed")
         return 0

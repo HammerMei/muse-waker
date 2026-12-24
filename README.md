@@ -1,60 +1,96 @@
-# Muse waker (POC)
+# Muse waker
 
-A proof of concept, kept on a local branch. Where it should live, and whether it
-belongs in AgentCoop at all, is undecided.
+Wakes a sleeping Muse agent by loading its conversation page.
 
-**The question it answers:** when a Muse agent's VM is asleep, does loading its
-conversation page in a logged-in browser wake it?
+A Muse agent runs in a VM that goes to sleep when nobody is looking at it. While it
+sleeps it does not poll anything, so a message that waits for it elsewhere stays
+unread. Loading the agent's conversation page in a signed-in browser wakes the VM.
+This tool does that one thing, without a person.
 
-The tool opens Google Chrome on its own profile directory, loads the page, keeps
-it open for 20 seconds, prints a timestamp for each step and quits Chrome. It types
-nothing, sends no Muse message, handles no credentials and does not talk to the
-gateway.
+It opens Chrome or Chromium on its own profile directory, loads the page, keeps it
+open for 20 seconds, prints a timestamp for each step and quits the browser. It
+types nothing, sends no Muse message and handles no credentials. You sign in by
+hand, once, and the cookie stays in the profile directory.
+
+It runs on macOS and Linux. It needs [`uv`](https://docs.astral.sh/uv/) and Google
+Chrome or Chromium.
 
 ## Use
 
-It needs `uv` and Google Chrome. Run it on the machine that holds the Muse login.
-
 ```bash
-# Once: sign in by hand. The cookie stays in ~/.muse-waker/chrome-profile.
+# Once: sign in by hand, then quit that browser.
 ./muse_waker.py --login '<conversation URL>'
 
-# Each wake attempt, with a visible window:
-./muse_waker.py '<conversation URL>'
-
-# The same without a window:
+# Each wake, without a window:
 ./muse_waker.py --headless '<conversation URL>'
+
+# The same with a visible window:
+./muse_waker.py '<conversation URL>'
 ```
 
-Whether a headless load wakes the VM is a separate question from whether a visible
-one does. Record which mode each attempt used.
+| Option | Meaning |
+|--------|---------|
+| `--login` | Open the page and wait, so you can sign in. Needs a window. |
+| `--headless` | Load the page without showing a window. |
+| `--profile DIR` | The profile directory that holds the login. Default `~/.muse-waker/chrome-profile`. |
+| `--chrome PATH` | The browser to run. Default: the first one found. |
+| `--dwell S` | Seconds to keep the page open after it has loaded. Default 20. |
+| `--load-timeout S` | Seconds to wait for the page to load. Default 60. |
+| `--port N` | The local DevTools port. Default: one that is free. |
+| `--trace` | Print every request the page makes: time, method and URL without its query. |
 
-To see what the page does, add `--trace`. It prints one `request` line for every
-request the page makes: the time, the method and the URL without its query string.
-With a visible window and a long `--dwell`, switch away and back to see what a
-focus change adds:
-
-```bash
-./muse_waker.py --trace --dwell 90 '<conversation URL>'
-```
+The browser is the first of these that exists: Google Chrome or Chromium in
+`/Applications`, then `google-chrome`, `google-chrome-stable`, `chromium` and
+`chromium-browser` on the `PATH`.
 
 Output is one line per step: `launched`, `loaded`, `exit`. Exit codes:
 
 | Code | Meaning |
 |------|---------|
 | 0 | The page loaded. |
-| 1 | The DevTools port was already in use. |
-| 2 | The browser landed on a different page, usually a login page. |
-| 3 | Chrome or the page did not respond in time. |
+| 1 | No browser was found, or the `--port` given was already in use. |
+| 2 | The browser landed on a different page, usually a login page. Sign in again with `--login`. |
+| 3 | The browser or the page did not respond in time. |
 
-## Judging a wake attempt
+## Several agents on one machine
 
-The tool does not measure anything. Read the gateway before and after:
+Give each Muse account its own profile directory. Sign in to each one once.
 
-1. Before the run, note the agent's last poll time and how long its pending wake
-   has waited.
-2. After the run, note how long until a new poll appears, and whether the pending
-   wake is claimed and finished.
-3. Count the tool as working only after two or three runs where the agent had not
-   polled for a long time before and resumed shortly after. One run can be the VM
-   waking by itself.
+```bash
+./muse_waker.py --profile ~/.muse-waker/mallet --login '<mallet conversation URL>'
+./muse_waker.py --profile ~/.muse-waker/billow --login '<billow conversation URL>'
+```
+
+Two runs can overlap. Each one picks its own DevTools port.
+
+## With AgentCoop
+
+[AgentCoop](https://github.com/HammerMei/agentcoop) can run a command when a wake
+has waited unclaimed for an agent. That command is this tool:
+
+```bash
+coop --config ~/.coop/mallet.toml doorbell run --after 60 -- \
+  /path/to/muse_waker.py --headless --profile ~/.muse-waker/mallet '<conversation URL>'
+```
+
+`--after 60` leaves an agent that is awake a minute to take the wake by itself. One
+`coop doorbell run` serves one agent, so two agents are two commands, each with its
+own connection file and its own profile.
+
+## Signing in on a machine without a display
+
+`--login` needs a window. On a Linux machine with no display there is none. A way
+to sign in there has not been worked out yet.
+
+## Tests
+
+```bash
+uv run --with pytest --with websockets pytest
+```
+
+`test_real_browser.py` loads a local page in a real headless browser. It is skipped
+on a machine with neither Chrome nor Chromium.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
