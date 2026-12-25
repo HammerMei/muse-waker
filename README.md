@@ -52,7 +52,7 @@ Output is one line per step: `launched`, `loaded`, `exit`. Exit codes:
 |------|---------|
 | 0 | The page loaded. |
 | 1 | It could not start: no browser was found, the browser exited at once (the profile may be open in another browser), or the cookie file is not usable. |
-| 2 | The browser landed on a different page, usually a login page. Sign in again with `--login`. |
+| 2 | The login has expired: the browser landed on a different page, usually a login page, or the page shows the title muse.ai gives a visitor who is not signed in. Sign in again with `--login`. |
 | 3 | The page could not be reached, or the browser or the page did not respond in time. |
 | 64 | The command line is wrong. |
 

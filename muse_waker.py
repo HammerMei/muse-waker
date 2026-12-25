@@ -60,6 +60,15 @@ def same_page(wanted: str, landed: str) -> bool:
     )
 
 
+# The title muse.ai gives a visitor who is not signed in. Its front page shows this without a
+# redirect, so the address alone does not tell an expired login there.
+SIGNED_OUT_TITLE = "Muse \u2014 Your Personal AI Agent from Meta"
+
+
+def signed_out(title: str) -> bool:
+    return title.strip() == SIGNED_OUT_TITLE
+
+
 def find_browser(named: str | None = None) -> str | None:
     """The browser to run: the one named, or the first installed one this knows of."""
     if named is not None:
@@ -273,7 +282,8 @@ async def wake(ws_url: str, url: str, dwell: float, load_timeout: float, trace: 
             )
             return 3
         landed = await page.evaluate("location.href")
-        stamp("loaded", f"url={landed} title={await page.evaluate('document.title')!r}")
+        title = await page.evaluate("document.title")
+        stamp("loaded", f"url={landed} title={title!r}")
         if landed.startswith("chrome-error:"):
             print(f"[ERROR] {url} could not be reached", file=sys.stderr)
             return 3
@@ -281,6 +291,13 @@ async def wake(ws_url: str, url: str, dwell: float, load_timeout: float, trace: 
             print(
                 f"[ERROR] landed on {landed}, not {url}. The login has probably expired: "
                 "run with --login and sign in again.",
+                file=sys.stderr,
+            )
+            return 2
+        if signed_out(title):
+            print(
+                f"[ERROR] {landed} shows the page for a visitor who is not signed in. "
+                "The login has expired: run with --login and sign in again.",
                 file=sys.stderr,
             )
             return 2
