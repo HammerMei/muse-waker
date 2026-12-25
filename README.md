@@ -2,6 +2,8 @@
 
 Wakes a sleeping Muse agent by loading its conversation page.
 
+![A prince leans over a sleeping Muse to wake it](docs/muse-waker.jpg)
+
 A Muse agent runs in a VM that goes to sleep when nobody is looking at it. While it
 sleeps it does not poll anything, so a message that waits for it elsewhere stays
 unread. Loading the agent's conversation page in a signed-in browser wakes the VM.
