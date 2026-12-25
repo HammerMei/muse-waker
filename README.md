@@ -36,6 +36,7 @@ Chrome or Chromium.
 | `--headless` | Load the page without showing a window. |
 | `--profile DIR` | The profile directory that holds the login. Default `~/.muse-waker/chrome-profile`. |
 | `--chrome PATH` | The browser to run. Default: the first one found. |
+| `--no-keychain` | Do not use the system's key store for the cookies. For a machine reached over SSH. Give it on every run of a profile, from the first. |
 | `--dwell S` | Seconds to keep the page open after it has loaded. Default 20. |
 | `--load-timeout S` | Seconds to wait for the page to load. Default 60. |
 | `--export-cookies FILE` | Write the profile's login cookies to FILE and exit. Takes no URL. |
@@ -52,7 +53,7 @@ Output is one line per step: `launched`, `loaded`, `exit`. Exit codes:
 |------|---------|
 | 0 | The page loaded. |
 | 1 | It could not start: no browser was found, the browser exited at once (the profile may be open in another browser), or the cookie file is not usable. |
-| 2 | The browser landed on a different page, usually a login page. Sign in again with `--login`. |
+| 2 | The login has expired: the browser landed on a different page, usually a login page, or the page shows the title muse.ai gives a visitor who is not signed in. Sign in again with `--login`. |
 | 3 | The page could not be reached, or the browser or the page did not respond in time. |
 | 64 | The command line is wrong. |
 
@@ -90,6 +91,24 @@ cookies with its own key.
 
 `cookies.json` is a credential. Whoever holds it is signed in as you. It is written
 readable by its owner only. Delete it on both machines once it is imported.
+
+### A Mac reached over SSH
+
+On macOS the browser encrypts cookies with a key from the Keychain. A session that
+came in over SSH cannot reach the Keychain, and the browser then keeps the cookies
+in memory only. The import run is signed in, and the next run is not.
+
+`--no-keychain` makes the browser use a fixed key in place of the Keychain's:
+
+```bash
+./muse_waker.py --headless --no-keychain --profile ~/.muse-waker/first --import-cookies cookies.json 'https://muse.ai/'
+./muse_waker.py --headless --no-keychain --profile ~/.muse-waker/first 'https://muse.ai/'
+```
+
+Give it on every run of that profile, from the import on. A profile written with
+the Keychain's key cannot be read without it, and the other way round, so start
+from an empty profile directory. With a fixed key, the permissions on the profile
+directory are all that guard the login.
 
 On Ubuntu 23.10 and later, install Chrome from Google's package. A Chrome unpacked
 into a home directory does not start there: the system refuses it a sandbox.

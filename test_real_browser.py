@@ -42,6 +42,13 @@ class Site(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif self.path == "/front":
+            body = "<title>Muse \u2014 Your Personal AI Agent from Meta</title>".encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif self.path == "/expired":
             self.send_response(302)
             self.send_header("Location", "/chat/login")
@@ -83,6 +90,12 @@ def test_a_redirect_to_another_page_exits_two(site, tmp_path):
     done = wake(f"{site}/expired", tmp_path / "profile")
     assert done.returncode == 2, done.stdout + done.stderr
     assert "[ERROR] landed on" in done.stderr
+
+
+def test_a_page_that_stays_put_but_shows_the_signed_out_title_exits_two(site, tmp_path):
+    done = wake(f"{site}/front", tmp_path / "profile")
+    assert done.returncode == 2, done.stdout + done.stderr
+    assert "not signed in" in done.stderr
 
 
 def test_two_profiles_run_at_the_same_time(site, tmp_path):
@@ -127,6 +140,16 @@ def test_a_login_moves_to_another_profile_as_a_cookie_file_and_stays_there(site,
     assert done.returncode == 0, done.stdout + done.stderr
     file.unlink()
     assert wake(f"{site}/private/x", there).returncode == 0  # the profile kept it
+
+
+def test_a_login_imported_without_the_key_store_stays_in_the_profile(site, tmp_path):
+    here, there, file = tmp_path / "here", tmp_path / "there", tmp_path / "cookies.json"
+    assert wake(f"{site}/sign-in", here).returncode == 2
+    assert wake(None, here, "--export-cookies", str(file)).returncode == 0
+
+    done = wake(f"{site}/private/x", there, "--no-keychain", "--import-cookies", str(file))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert wake(f"{site}/private/x", there, "--no-keychain").returncode == 0
 
 
 def test_a_command_line_that_cannot_run_is_not_mistaken_for_an_expired_login(tmp_path):
