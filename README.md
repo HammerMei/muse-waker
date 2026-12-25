@@ -21,13 +21,13 @@ Chrome or Chromium.
 
 ```bash
 # Once: sign in by hand, then quit that browser.
-./muse_waker.py --login '<conversation URL>'
+./muse_waker.py --login 'https://muse.ai/'
 
 # Each wake, without a window:
-./muse_waker.py --headless '<conversation URL>'
+./muse_waker.py --headless 'https://muse.ai/'
 
 # The same with a visible window:
-./muse_waker.py '<conversation URL>'
+./muse_waker.py 'https://muse.ai/'
 ```
 
 | Option | Meaning |
@@ -61,8 +61,8 @@ Output is one line per step: `launched`, `loaded`, `exit`. Exit codes:
 Give each Muse account its own profile directory. Sign in to each one once.
 
 ```bash
-./muse_waker.py --profile ~/.muse-waker/first --login '<first conversation URL>'
-./muse_waker.py --profile ~/.muse-waker/second --login '<second conversation URL>'
+./muse_waker.py --profile ~/.muse-waker/first --login 'https://muse.ai/'
+./muse_waker.py --profile ~/.muse-waker/second --login 'https://muse.ai/'
 ```
 
 Two runs can overlap. Each browser picks its own DevTools port. One profile takes
@@ -78,7 +78,7 @@ another machine and move the login over as a file of cookies.
 ./muse_waker.py --profile ~/.muse-waker/first --export-cookies cookies.json
 
 # Copy cookies.json to the other machine, then there:
-./muse_waker.py --headless --profile ~/.muse-waker/first --import-cookies cookies.json '<conversation URL>'
+./muse_waker.py --headless --profile ~/.muse-waker/first --import-cookies cookies.json 'https://muse.ai/'
 rm cookies.json
 ```
 
