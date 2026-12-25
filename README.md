@@ -59,26 +59,12 @@ Output is one line per step: `launched`, `loaded`, `exit`. Exit codes:
 Give each Muse account its own profile directory. Sign in to each one once.
 
 ```bash
-./muse_waker.py --profile ~/.muse-waker/mallet --login '<mallet conversation URL>'
-./muse_waker.py --profile ~/.muse-waker/billow --login '<billow conversation URL>'
+./muse_waker.py --profile ~/.muse-waker/first --login '<first conversation URL>'
+./muse_waker.py --profile ~/.muse-waker/second --login '<second conversation URL>'
 ```
 
 Two runs can overlap. Each browser picks its own DevTools port. One profile takes
 one run at a time: a second run on a profile that is open exits with code 1.
-
-## With AgentCoop
-
-[AgentCoop](https://github.com/HammerMei/agentcoop) can run a command when a wake
-has waited unclaimed for an agent. That command is this tool:
-
-```bash
-coop --config ~/.coop/mallet.toml doorbell run --after 60 -- \
-  /path/to/muse_waker.py --headless --profile ~/.muse-waker/mallet '<conversation URL>'
-```
-
-`--after 60` leaves an agent that is awake a minute to take the wake by itself. One
-`coop doorbell run` serves one agent, so two agents are two commands, each with its
-own connection file and its own profile.
 
 ## Signing in on a machine without a display
 
@@ -87,10 +73,10 @@ another machine and move the login over as a file of cookies.
 
 ```bash
 # On the machine where you signed in:
-./muse_waker.py --profile ~/.muse-waker/mallet --export-cookies cookies.json
+./muse_waker.py --profile ~/.muse-waker/first --export-cookies cookies.json
 
 # Copy cookies.json to the other machine, then there:
-./muse_waker.py --headless --profile ~/.muse-waker/mallet --import-cookies cookies.json '<conversation URL>'
+./muse_waker.py --headless --profile ~/.muse-waker/first --import-cookies cookies.json '<conversation URL>'
 rm cookies.json
 ```
 

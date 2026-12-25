@@ -11,8 +11,7 @@ nothing and sends no Muse message. The login is done by hand, once, with `--logi
 and the cookie stays in the profile directory. `--export-cookies` writes that login
 to a file, to move it to a machine with no display.
 
-It runs on macOS and Linux. It imports nothing from AgentCoop and does not talk to
-the gateway.
+It runs on macOS and Linux.
 """
 
 from __future__ import annotations

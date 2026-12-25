@@ -102,7 +102,7 @@ def test_two_profiles_run_at_the_same_time(site, tmp_path):
             stderr=subprocess.STDOUT,
             text=True,
         )
-        for name in ("mallet", "billow")
+        for name in ("first", "second")
     ]
     for run in runs:
         out, _ = run.communicate(timeout=120)
