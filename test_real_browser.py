@@ -142,6 +142,16 @@ def test_a_login_moves_to_another_profile_as_a_cookie_file_and_stays_there(site,
     assert wake(f"{site}/private/x", there).returncode == 0  # the profile kept it
 
 
+def test_a_login_imported_without_the_key_store_stays_in_the_profile(site, tmp_path):
+    here, there, file = tmp_path / "here", tmp_path / "there", tmp_path / "cookies.json"
+    assert wake(f"{site}/sign-in", here).returncode == 2
+    assert wake(None, here, "--export-cookies", str(file)).returncode == 0
+
+    done = wake(f"{site}/private/x", there, "--no-keychain", "--import-cookies", str(file))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert wake(f"{site}/private/x", there, "--no-keychain").returncode == 0
+
+
 def test_a_command_line_that_cannot_run_is_not_mistaken_for_an_expired_login(tmp_path):
     profile, file = tmp_path / "p", tmp_path / "cookies.json"
     assert wake(None, profile).returncode == 64  # a wake needs a page

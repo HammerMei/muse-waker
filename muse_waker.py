@@ -152,7 +152,17 @@ def quit_browser(chrome: subprocess.Popen, port: int) -> None:
             chrome.kill()
 
 
-def launch(browser: str, profile: Path, url: str, headless: bool, errors) -> subprocess.Popen:
+def keychain_flags(no_keychain: bool, platform: str = sys.platform) -> list[str]:
+    """The browser flags that keep it away from the system's key store. The cookies are then
+    encrypted with a key that is the same everywhere, and file permissions are what guard them."""
+    if not no_keychain:
+        return []
+    return ["--use-mock-keychain"] if platform == "darwin" else ["--password-store=basic"]
+
+
+def launch(
+    browser: str, profile: Path, url: str, headless: bool, errors, no_keychain: bool = False
+) -> subprocess.Popen:
     """Start the browser on the profile. It picks its own DevTools port and writes it
     into the profile, so a port always belongs to the profile it was read from."""
     profile.mkdir(parents=True, exist_ok=True)
@@ -161,6 +171,7 @@ def launch(browser: str, profile: Path, url: str, headless: bool, errors) -> sub
         [
             browser,
             *(["--headless=new"] if headless else []),
+            *keychain_flags(no_keychain),
             f"--user-data-dir={profile}",
             "--remote-debugging-port=0",
             "--no-first-run",
@@ -354,6 +365,12 @@ def main() -> int:
         help="the Chrome or Chromium to run (default: the first one found)",
     )
     parser.add_argument(
+        "--no-keychain",
+        action="store_true",
+        help="do not use the system's key store for the cookies; "
+        "give it on every run of a profile, from the first",
+    )
+    parser.add_argument(
         "--dwell",
         type=float,
         default=20,
@@ -398,7 +415,7 @@ def main() -> int:
 
 
 def run(args, browser: str, first_page: str, headless: bool, cookies, errors) -> int:
-    chrome = launch(browser, args.profile, first_page, headless, errors)
+    chrome = launch(browser, args.profile, first_page, headless, errors, args.no_keychain)
     stamp("launched", f"profile={args.profile}{' headless' if headless else ''}")
 
     if args.login:

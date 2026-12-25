@@ -2,7 +2,7 @@
 
 import pytest
 
-from muse_waker import same_page, signed_out
+from muse_waker import keychain_flags, same_page, signed_out
 
 PAGE = "https://example.test/chat/abc123"
 
@@ -95,3 +95,9 @@ def test_the_title_of_the_signed_out_front_page_is_recognised_and_others_are_not
     assert signed_out(" Muse \u2014 Your Personal AI Agent from Meta\n")
     assert not signed_out("Muse")
     assert not signed_out("")
+
+
+def test_the_key_store_is_left_alone_only_when_asked_and_by_each_systems_own_flag():
+    assert keychain_flags(False, "darwin") == []
+    assert keychain_flags(True, "darwin") == ["--use-mock-keychain"]
+    assert keychain_flags(True, "linux") == ["--password-store=basic"]
